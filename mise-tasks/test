@@ -1,18 +1,14 @@
 #!/usr/bin/env bash
-#MISE description="Run plugin tests - install and execute tool"
+#MISE description="Run plugin tests - install and execute Javy"
 set -euo pipefail
 
-mise plugin link --force <TOOL> .
+version="9.0.0"
+mise plugin link --force javy .
 mise cache clear
-mise install <TOOL>@1.0.0
+mise install "javy@${version}"
 
-# Capture and display the output while also verifying it
-output=$(mise exec "<TOOL>@1.0.0" -- "<TOOL>" --version)
-echo "<TOOL> output: $output"
+output=$(mise exec "javy@${version}" -- javy --version)
+echo "javy output: $output"
 
-if echo "$output" | grep -q '<TOOL>@1.0.0'; then
-    echo "✓ Tests passed"
-else
-    echo "✗ Test failed: expected version <TOOL>@1.0.0"
-    exit 1
-fi
+echo "$output" | grep -Eq "javy.*${version}|${version}.*javy"
+echo "✓ Tests passed"

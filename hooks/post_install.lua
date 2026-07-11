@@ -1,69 +1,65 @@
---- Performs additional setup after installation
---- Documentation: https://mise.jdx.dev/tool-plugin-development.html#postinstall-hook
+local function shell_quote(value)
+    return "'" .. value:gsub("'", "'\\\"'\\\"'") .. "'"
+end
+
+local function powershell_quote(value)
+    return "'" .. value:gsub("'", "''") .. "'"
+end
+
+local function get_platform()
+    local platforms = {
+        darwin = { arm64 = "arm-macos", amd64 = "x86_64-macos" },
+        linux = { arm64 = "arm-linux", amd64 = "x86_64-linux" },
+        windows = { arm64 = "arm-windows", amd64 = "x86_64-windows" },
+    }
+    local os_platforms = platforms[RUNTIME.osType:lower()]
+
+    if os_platforms == nil or os_platforms[RUNTIME.archType] == nil then
+        error("Javy does not publish a release binary for " .. RUNTIME.osType .. "/" .. RUNTIME.archType)
+    end
+
+    return os_platforms[RUNTIME.archType]
+end
+
+--- Moves mise's extracted Javy binary onto PATH.
 --- @param ctx {rootPath: string, runtimeVersion: string, sdkInfo: table} Context
 function PLUGIN:PostInstall(ctx)
-    local sdkInfo = ctx.sdkInfo[PLUGIN.name]
-    local path = sdkInfo.path
-    -- local version = sdkInfo.version
+    local sdk_info = ctx.sdkInfo[PLUGIN.name]
+    local path = sdk_info.path
+    local filename = "javy-" .. get_platform() .. "-v" .. sdk_info.version
+    local source = path .. "/" .. filename .. ".gz"
+    local is_windows = RUNTIME.osType:lower() == "windows"
+    local destination = path .. "/bin/javy" .. (is_windows and ".exe" or "")
+    local command
 
-    -- Example 1: Single binary file (most common)
-    -- The file is downloaded directly, move it to bin/ and make executable
-    os.execute("mkdir -p " .. path .. "/bin")
-
-    local srcFile = path .. "/" .. PLUGIN.name
-    local destFile = path .. "/bin/" .. PLUGIN.name
-
-    -- Move and make executable
-    local result = os.execute("mv " .. srcFile .. " " .. destFile .. " && chmod +x " .. destFile)
-    if result ~= 0 then
-        error("Failed to install " .. PLUGIN.name .. " binary")
-    end
-
-    -- Verify installation works
-    local testResult = os.execute(destFile .. " --version > /dev/null 2>&1")
-    if testResult ~= 0 then
-        error(PLUGIN.name .. " installation appears to be broken")
-    end
-
-    -- Example 2: Archive already extracted by mise
-    -- If pre_install returns a .tar.gz or .zip, mise extracts it automatically
-    -- You might just need to move files around:
-    --[[
-    os.execute("mkdir -p " .. path .. "/bin")
-    os.execute("mv " .. path .. "/<TOOL>-*/bin/* " .. path .. "/bin/")
-    os.execute("chmod +x " .. path .. "/bin/*")
-    --]]
-
-    -- Example 3: Multiple binaries
-    --[[
-    os.execute("mkdir -p " .. path .. "/bin")
-    local binaries = {"tool1", "tool2", "tool3"}
-    for _, binary in ipairs(binaries) do
-        os.execute("mv " .. path .. "/" .. binary .. " " .. path .. "/bin/")
-        os.execute("chmod +x " .. path .. "/bin/" .. binary)
-    end
-    --]]
-
-    -- Example 4: No action needed
-    -- If the archive already has the correct structure (bin/ directory),
-    -- you might not need to do anything:
-    --[[
-    -- Archive already contains bin/<TOOL>, just verify it works
-    local testResult = os.execute(path .. "/bin/<TOOL> --version > /dev/null 2>&1")
-    if testResult ~= 0 then
-        error("<TOOL> installation appears to be broken")
-    end
-    --]]
-
-    -- Example 5: Platform-specific setup
-    --[[
-    -- RUNTIME object is provided by mise/vfox
-    if RUNTIME.osType ~= "Windows" then
-        -- Unix-like systems: make binaries executable
-        os.execute("chmod +x " .. path .. "/bin/*")
+    if is_windows then
+        command = 'powershell -NoProfile -NonInteractive -Command "New-Item -ItemType Directory -Force -Path '
+            .. powershell_quote(path .. "/bin")
+            .. " | Out-Null; $input = [IO.File]::OpenRead("
+            .. powershell_quote(source)
+            .. "); $output = [IO.File]::Create("
+            .. powershell_quote(destination)
+            .. '); $gzip = New-Object IO.Compression.GzipStream($input, [IO.Compression.CompressionMode]::Decompress); $gzip.CopyTo($output); $gzip.Dispose(); $output.Dispose(); $input.Dispose()"'
     else
-        -- Windows-specific setup if needed
-        -- e.g., adding .exe extension or handling batch files
+        command = "mkdir -p "
+            .. shell_quote(path .. "/bin")
+            .. " && gzip -dc "
+            .. shell_quote(source)
+            .. " > "
+            .. shell_quote(destination)
+            .. " && chmod +x "
+            .. shell_quote(destination)
     end
-    --]]
+
+    local result = os.execute(command)
+    if result ~= 0 then
+        error("Failed to install Javy binary")
+    end
+
+    if not is_windows then
+        local test_result = os.execute(shell_quote(destination) .. " --version > /dev/null 2>&1")
+        if test_result ~= 0 then
+            error("Javy installation appears to be broken")
+        end
+    end
 end
